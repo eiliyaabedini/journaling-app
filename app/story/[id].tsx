@@ -10,7 +10,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import PagerView from 'react-native-pager-view';
+import { Pager, PagerRef } from '../../components/Pager';
 import { getEntry, JournalEntry, paginateContent, JournalPage } from '../../lib/database';
 import { Colors, Fonts, Spacing } from '../../constants/theme';
 
@@ -21,7 +21,7 @@ export default function StoryScreen() {
   const [pages, setPages] = useState<JournalPage[]>([]);
   const [currentPage, setCurrentPage] = useState(0);
   const [loading, setLoading] = useState(true);
-  const pagerRef = useRef<PagerView>(null);
+  const pagerRef = useRef<PagerRef>(null);
 
   useEffect(() => {
     const loadEntry = async () => {
@@ -256,7 +256,7 @@ export default function StoryScreen() {
       </View>
 
       {/* Paginated Content */}
-      <PagerView
+      <Pager
         ref={pagerRef}
         style={styles.pagerView}
         initialPage={0}
@@ -278,7 +278,7 @@ export default function StoryScreen() {
             );
           }
         })}
-      </PagerView>
+      </Pager>
 
       {/* Footer */}
       <View style={styles.footer}>
