@@ -100,32 +100,75 @@ export default function CreateScreen() {
   };
 
   const handleSave = async () => {
-    if (title.trim() === '' || content.trim() === '') {
-      Alert.alert('Missing Information', 'Please provide both a title and content.');
+    // Validate inputs
+    if (title.trim() === '') {
+      Alert.alert(
+        'Title Required',
+        'Please provide a title for your journal entry.',
+        [{ text: 'OK', style: 'default' }]
+      );
+      return;
+    }
+
+    if (content.trim() === '') {
+      Alert.alert(
+        'Content Required',
+        'Please write some content for your journal entry.',
+        [{ text: 'OK', style: 'default' }]
+      );
       return;
     }
 
     setLoading(true);
     try {
-      // Save images locally
-      const localImagePaths = await Promise.all(
-        images.map(uri => saveImageLocally(uri))
-      );
+      console.log('Starting save process...');
+      console.log('Title:', title);
+      console.log('Content length:', content.length);
+      console.log('Number of images:', images.length);
+
+      // Save images locally (if any)
+      let localImagePaths: string[] = [];
+      if (images.length > 0) {
+        console.log('Saving images locally...');
+        localImagePaths = await Promise.all(
+          images.map(async (uri, index) => {
+            console.log(`Saving image ${index + 1}/${images.length}: ${uri}`);
+            return saveImageLocally(uri);
+          })
+        );
+        console.log('Images saved successfully:', localImagePaths);
+      }
 
       // Create entry
-      await createEntry(title, content, localImagePaths);
+      console.log('Creating entry in database...');
+      const entryId = await createEntry(title.trim(), content.trim(), localImagePaths);
+      console.log('Entry created successfully with ID:', entryId);
 
-      Alert.alert('Success', 'Journal entry created successfully', [
-        {
-          text: 'OK',
-          onPress: () => router.back(),
-        },
-      ]);
-    } catch (error) {
-      console.error('Error saving entry:', error);
-      Alert.alert('Error', 'Failed to save entry');
-    } finally {
+      // Navigate back to timeline
       setLoading(false);
+
+      // Use replace instead of back to ensure clean navigation
+      router.replace('/');
+
+      // Show success message after navigation
+      setTimeout(() => {
+        Alert.alert(
+          'Success',
+          'Your journal entry has been saved.',
+          [{ text: 'OK', style: 'default' }]
+        );
+      }, 300);
+    } catch (error) {
+      setLoading(false);
+      console.error('Error saving entry:', error);
+
+      // More detailed error message
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+      Alert.alert(
+        'Save Failed',
+        `Unable to save your journal entry. ${errorMessage}\n\nPlease try again.`,
+        [{ text: 'OK', style: 'default' }]
+      );
     }
   };
 

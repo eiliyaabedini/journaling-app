@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,9 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Dimensions,
+  RefreshControl,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,24 +22,44 @@ const { width } = Dimensions.get('window');
 export default function TimelineScreen() {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const fontsLoaded = useFonts();
   const router = useRouter();
 
+  const loadEntries = useCallback(async () => {
+    try {
+      await initDatabase();
+      const allEntries = await getAllEntries();
+      console.log('Loaded entries:', allEntries.length);
+      setEntries(allEntries);
+    } catch (error) {
+      console.error('Error loading entries:', error);
+    }
+  }, []);
+
   useEffect(() => {
-    const loadEntries = async () => {
-      try {
-        await initDatabase();
-        const allEntries = await getAllEntries();
-        setEntries(allEntries);
-      } catch (error) {
-        console.error('Error loading entries:', error);
-      } finally {
-        setLoading(false);
-      }
+    const initialLoad = async () => {
+      setLoading(true);
+      await loadEntries();
+      setLoading(false);
     };
 
-    loadEntries();
-  }, []);
+    initialLoad();
+  }, [loadEntries]);
+
+  // Refresh entries when screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      console.log('Timeline screen focused, reloading entries...');
+      loadEntries();
+    }, [loadEntries])
+  );
+
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadEntries();
+    setRefreshing(false);
+  }, [loadEntries]);
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
@@ -106,6 +127,14 @@ export default function TimelineScreen() {
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={Colors.brown}
+            colors={[Colors.brown]}
+          />
+        }
       >
         {entries.length === 0 ? (
           <View style={styles.emptyState}>
