@@ -121,27 +121,27 @@ export default function CreateScreen() {
 
     setLoading(true);
     try {
-      console.log('Starting save process...');
+      console.log('Starting cloud save process...');
       console.log('Title:', title);
       console.log('Content length:', content.length);
       console.log('Number of images:', images.length);
 
-      // Save images locally (if any)
-      let localImagePaths: string[] = [];
+      // Upload images to cloud storage (if any)
+      let cloudImageUrls: string[] = [];
       if (images.length > 0) {
-        console.log('Saving images locally...');
-        localImagePaths = await Promise.all(
+        console.log('Uploading images to cloud...');
+        cloudImageUrls = await Promise.all(
           images.map(async (uri, index) => {
-            console.log(`Saving image ${index + 1}/${images.length}: ${uri}`);
-            return saveImageLocally(uri);
+            console.log(`Uploading image ${index + 1}/${images.length}...`);
+            return saveImageLocally(uri); // This now uploads to cloud
           })
         );
-        console.log('Images saved successfully:', localImagePaths);
+        console.log('Images uploaded successfully to cloud');
       }
 
-      // Create entry
-      console.log('Creating entry in database...');
-      const entryId = await createEntry(title.trim(), content.trim(), localImagePaths);
+      // Create entry in cloud database
+      console.log('Creating entry in cloud database...');
+      const entryId = await createEntry(title.trim(), content.trim(), cloudImageUrls);
       console.log('Entry created successfully with ID:', entryId);
 
       // Navigate back to timeline
@@ -154,7 +154,7 @@ export default function CreateScreen() {
       setTimeout(() => {
         Alert.alert(
           'Success',
-          'Your journal entry has been saved.',
+          'Your journal entry has been saved to the cloud.',
           [{ text: 'OK', style: 'default' }]
         );
       }, 300);
@@ -166,7 +166,7 @@ export default function CreateScreen() {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
       Alert.alert(
         'Save Failed',
-        `Unable to save your journal entry. ${errorMessage}\n\nPlease try again.`,
+        `Unable to save your journal entry. ${errorMessage}\n\nPlease check your internet connection and try again.`,
         [{ text: 'OK', style: 'default' }]
       );
     }

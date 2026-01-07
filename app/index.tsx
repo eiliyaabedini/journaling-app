@@ -14,7 +14,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useFonts } from '../hooks/useFonts';
-import { initDatabase, getAllEntries, JournalEntry } from '../lib/database';
+import { getAllEntries, JournalEntry } from '../lib/database';
 import { Colors, Fonts, Spacing } from '../constants/theme';
 
 const { width } = Dimensions.get('window');
@@ -28,7 +28,6 @@ export default function TimelineScreen() {
 
   const loadEntries = useCallback(async () => {
     try {
-      await initDatabase();
       const allEntries = await getAllEntries();
       console.log('Loaded entries:', allEntries.length);
       setEntries(allEntries);
@@ -85,7 +84,7 @@ export default function TimelineScreen() {
   const groupEntriesByYear = () => {
     const groups: { [year: number]: JournalEntry[] } = {};
     entries.forEach(entry => {
-      const year = getYear(entry.createdAt);
+      const year = getYear(entry.created_at);
       if (!groups[year]) {
         groups[year] = [];
       }
@@ -158,7 +157,8 @@ export default function TimelineScreen() {
 
                 {/* Entries for this year */}
                 {groupedEntries[Number(year)].map((entry, index) => {
-                  const images = entry.images ? JSON.parse(entry.images) : [];
+                  // Images are already an array in cloud implementation
+                  const images = Array.isArray(entry.images) ? entry.images : [];
                   const isLeft = index % 2 === 0;
 
                   return (
@@ -186,7 +186,7 @@ export default function TimelineScreen() {
                             {getExcerpt(entry.content)}
                           </Text>
                           <Text style={styles.entryDate}>
-                            {formatDate(entry.createdAt)}
+                            {formatDate(entry.created_at)}
                           </Text>
                         </View>
                       </View>

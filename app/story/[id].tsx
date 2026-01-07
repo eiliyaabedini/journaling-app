@@ -27,10 +27,11 @@ export default function StoryScreen() {
     const loadEntry = async () => {
       try {
         if (!id) return;
-        const entryData = await getEntry(Number(id));
+        const entryData = await getEntry(String(id));
         if (entryData) {
           setEntry(entryData);
-          const images = entryData.images ? JSON.parse(entryData.images) : [];
+          // Images are already an array in cloud implementation
+          const images = Array.isArray(entryData.images) ? entryData.images : [];
           const paginatedPages = paginateContent(entryData.content, images);
           setPages(paginatedPages);
         }
@@ -61,7 +62,7 @@ export default function StoryScreen() {
         <View style={styles.textPage}>
           {isFirstPage && entry && (
             <>
-              <Text style={styles.dateLabel}>{formatDate(entry.createdAt)}</Text>
+              <Text style={styles.dateLabel}>{formatDate(entry.created_at)}</Text>
               <Text style={styles.pageTitle}>{entry.title}</Text>
               <View style={styles.divider} />
             </>
@@ -90,7 +91,7 @@ export default function StoryScreen() {
             {entry && (
               <View style={styles.imageDateBadge}>
                 <Text style={styles.imageDateText}>
-                  {formatDate(entry.createdAt).split(' ')[0]} {formatDate(entry.createdAt).split(' ')[1]}
+                  {formatDate(entry.created_at).split(' ')[0]} {formatDate(entry.created_at).split(' ')[1]}
                 </Text>
               </View>
             )}
@@ -119,7 +120,7 @@ export default function StoryScreen() {
             {entry && (
               <View style={styles.imageDateBadge}>
                 <Text style={styles.imageDateText}>
-                  {formatDate(entry.createdAt).split(' ')[0]} {formatDate(entry.createdAt).split(' ')[1]}
+                  {formatDate(entry.created_at).split(' ')[0]} {formatDate(entry.created_at).split(' ')[1]}
                 </Text>
               </View>
             )}
@@ -149,7 +150,7 @@ export default function StoryScreen() {
             {entry && (
               <View style={styles.imageDateBadge}>
                 <Text style={styles.imageDateText}>
-                  {formatDate(entry.createdAt).split(' ')[0]} {formatDate(entry.createdAt).split(' ')[1]}
+                  {formatDate(entry.created_at).split(' ')[0]} {formatDate(entry.created_at).split(' ')[1]}
                 </Text>
               </View>
             )}
@@ -184,7 +185,7 @@ export default function StoryScreen() {
           {entry && (
             <View style={styles.imageDateBadge}>
               <Text style={styles.imageDateText}>
-                {formatDate(entry.createdAt).split(' ')[0]} {formatDate(entry.createdAt).split(' ')[1]}
+                {formatDate(entry.created_at).split(' ')[0]} {formatDate(entry.created_at).split(' ')[1]}
               </Text>
             </View>
           )}

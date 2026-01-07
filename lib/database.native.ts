@@ -1,135 +1,350 @@
-import * as SQLite from 'expo-sqlite';
-import { Paths, File, Directory } from 'expo-file-system';
+/**
+ * Cloud-synced database implementation using Supabase
+ * This implementation stores data in Supabase Postgres and images in Supabase Storage
+ */
+
+import { getSupabase } from './supabase';
+import * as ImageManipulator from 'expo-image-manipulator';
+import { Platform } from 'react-native';
 
 export interface JournalEntry {
-  id: number;
+  id: string; // UUID from Supabase
+  user_id: string;
   title: string;
   content: string;
-  images: string; // JSON array of image URIs
-  createdAt: string;
-  updatedAt: string;
+  images: string[]; // Array of cloud image URLs
+  pages?: JournalPage[]; // JSONB array of pages
+  created_at: string;
+  updated_at: string;
 }
 
 export interface JournalPage {
   type: 'text' | 'image';
-  content: string; // Text content or JSON array of image URIs
+  content: string;
   pageNumber: number;
 }
 
-let db: SQLite.SQLiteDatabase | null = null;
+/**
+ * Get the current user ID from AiPass session
+ */
+const getUserId = async (): Promise<string> => {
+  const supabase = getSupabase();
+  const { data: { session } } = await supabase.auth.getSession();
 
+  if (!session?.user?.id) {
+    // Fallback to a device-specific ID if no auth session
+    // In production, this should require authentication
+    return 'anonymous';
+  }
+
+  return session.user.id;
+};
+
+/**
+ * Initialize cloud database
+ */
 export const initDatabase = async (): Promise<void> => {
   try {
-    db = await SQLite.openDatabaseAsync('lumina_journal.db');
+    const supabase = getSupabase();
 
-    await db.execAsync(`
-      CREATE TABLE IF NOT EXISTS entries (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        title TEXT NOT NULL,
-        content TEXT NOT NULL,
-        images TEXT,
-        createdAt TEXT NOT NULL,
-        updatedAt TEXT NOT NULL
-      );
-    `);
+    // Test connection
+    const { error } = await supabase.from('journal_entries').select('id').limit(1);
 
-    console.log('Database initialized successfully');
+    if (error) {
+      console.warn('Database connection warning:', error.message);
+    } else {
+      console.log('Cloud database connected successfully');
+    }
+
+    // Check if bucket exists
+    const { data: buckets } = await supabase.storage.listBuckets();
+    const bucketExists = buckets?.some(b => b.name === 'journal-images');
+
+    if (!bucketExists) {
+      console.log('Creating journal-images bucket...');
+      const { error: bucketError } = await supabase.storage.createBucket('journal-images', {
+        public: true,
+        fileSizeLimit: 52428800, // 50MB
+        allowedMimeTypes: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/heic', 'image/heif'],
+      });
+
+      if (bucketError && !bucketError.message.includes('already exists')) {
+        console.warn('Bucket creation warning:', bucketError.message);
+      }
+    }
   } catch (error) {
-    console.error('Error initializing database:', error);
+    console.warn('Init database warning:', error);
+  }
+};
+
+/**
+ * Upload image to Supabase Storage
+ */
+export const uploadImageToCloud = async (localUri: string, userId: string): Promise<string> => {
+  try {
+    const supabase = getSupabase();
+
+    // Compress image before upload (reduce size for faster uploads)
+    const manipulatedImage = await ImageManipulator.manipulateAsync(
+      localUri,
+      [{ resize: { width: 1920 } }], // Max width 1920px
+      {
+        compress: 0.8,
+        format: ImageManipulator.SaveFormat.JPEG,
+      }
+    );
+
+    // Generate unique filename
+    const timestamp = Date.now();
+    const randomId = Math.random().toString(36).substring(7);
+    const filename = `${userId}/${timestamp}_${randomId}.jpg`;
+
+    // Fetch the image as blob
+    const response = await fetch(manipulatedImage.uri);
+    const blob = await response.blob();
+
+    // Convert blob to ArrayBuffer for Supabase
+    const arrayBuffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = reject;
+      reader.readAsArrayBuffer(blob);
+    });
+
+    // Upload to Supabase Storage
+    const { data, error } = await supabase.storage
+      .from('journal-images')
+      .upload(filename, arrayBuffer, {
+        contentType: 'image/jpeg',
+        upsert: false,
+      });
+
+    if (error) {
+      console.error('Upload error:', error);
+      throw new Error(`Failed to upload image: ${error.message}`);
+    }
+
+    // Get public URL
+    const { data: { publicUrl } } = supabase.storage
+      .from('journal-images')
+      .getPublicUrl(data.path);
+
+    console.log('Image uploaded successfully:', publicUrl);
+    return publicUrl;
+  } catch (error) {
+    console.error('Error uploading image to cloud:', error);
     throw error;
   }
 };
 
+/**
+ * Save image locally (kept for backward compatibility, but now uploads to cloud)
+ */
+export const saveImageLocally = async (sourceUri: string): Promise<string> => {
+  const userId = await getUserId();
+  return uploadImageToCloud(sourceUri, userId);
+};
+
+/**
+ * Create a new journal entry in the cloud
+ */
 export const createEntry = async (
   title: string,
   content: string,
   images: string[]
-): Promise<number> => {
-  if (!db) throw new Error('Database not initialized');
+): Promise<string> => {
+  try {
+    const supabase = getSupabase();
+    const userId = await getUserId();
 
-  const now = new Date().toISOString();
-  const imageJson = JSON.stringify(images);
+    console.log('Creating cloud entry for user:', userId);
 
-  const result = await db.runAsync(
-    'INSERT INTO entries (title, content, images, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)',
-    title,
-    content,
-    imageJson,
-    now,
-    now
-  );
+    // Paginate content
+    const pages = paginateContent(content, images);
 
-  return result.lastInsertRowId;
+    // Create entry in Supabase
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .insert({
+        user_id: userId,
+        title,
+        content,
+        images: images, // JSONB array
+        pages: pages, // JSONB array
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.error('Create entry error:', error);
+      throw new Error(`Failed to create entry: ${error.message}`);
+    }
+
+    console.log('Entry created successfully:', data.id);
+    return data.id;
+  } catch (error) {
+    console.error('Error creating entry:', error);
+    throw error;
+  }
 };
 
+/**
+ * Get all journal entries for the current user
+ */
 export const getAllEntries = async (): Promise<JournalEntry[]> => {
-  if (!db) throw new Error('Database not initialized');
+  try {
+    const supabase = getSupabase();
+    const userId = await getUserId();
 
-  const rows = await db.getAllAsync<JournalEntry>(
-    'SELECT * FROM entries ORDER BY createdAt DESC'
-  );
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
 
-  return rows;
+    if (error) {
+      console.error('Get entries error:', error);
+      throw new Error(`Failed to fetch entries: ${error.message}`);
+    }
+
+    // Transform database format to app format
+    return (data || []).map(entry => ({
+      id: entry.id,
+      user_id: entry.user_id,
+      title: entry.title,
+      content: entry.content,
+      images: Array.isArray(entry.images) ? entry.images : [],
+      pages: entry.pages || [],
+      created_at: entry.created_at,
+      updated_at: entry.updated_at,
+    }));
+  } catch (error) {
+    console.error('Error getting entries:', error);
+    return [];
+  }
 };
 
-export const getEntry = async (id: number): Promise<JournalEntry | null> => {
-  if (!db) throw new Error('Database not initialized');
+/**
+ * Get a single journal entry by ID
+ */
+export const getEntry = async (id: string): Promise<JournalEntry | null> => {
+  try {
+    const supabase = getSupabase();
+    const userId = await getUserId();
 
-  const row = await db.getFirstAsync<JournalEntry>(
-    'SELECT * FROM entries WHERE id = ?',
-    id
-  );
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('*')
+      .eq('id', id)
+      .eq('user_id', userId)
+      .single();
 
-  return row || null;
+    if (error) {
+      console.error('Get entry error:', error);
+      return null;
+    }
+
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      title: data.title,
+      content: data.content,
+      images: Array.isArray(data.images) ? data.images : [],
+      pages: data.pages || [],
+      created_at: data.created_at,
+      updated_at: data.updated_at,
+    };
+  } catch (error) {
+    console.error('Error getting entry:', error);
+    return null;
+  }
 };
 
+/**
+ * Update an existing journal entry
+ */
 export const updateEntry = async (
-  id: number,
+  id: string,
   title: string,
   content: string,
   images: string[]
 ): Promise<void> => {
-  if (!db) throw new Error('Database not initialized');
+  try {
+    const supabase = getSupabase();
+    const userId = await getUserId();
 
-  const now = new Date().toISOString();
-  const imageJson = JSON.stringify(images);
+    const pages = paginateContent(content, images);
 
-  await db.runAsync(
-    'UPDATE entries SET title = ?, content = ?, images = ?, updatedAt = ? WHERE id = ?',
-    title,
-    content,
-    imageJson,
-    now,
-    id
-  );
-};
+    const { error } = await supabase
+      .from('journal_entries')
+      .update({
+        title,
+        content,
+        images: images,
+        pages: pages,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', id)
+      .eq('user_id', userId);
 
-export const deleteEntry = async (id: number): Promise<void> => {
-  if (!db) throw new Error('Database not initialized');
+    if (error) {
+      console.error('Update entry error:', error);
+      throw new Error(`Failed to update entry: ${error.message}`);
+    }
 
-  await db.runAsync('DELETE FROM entries WHERE id = ?', id);
-};
-
-export const saveImageLocally = async (sourceUri: string): Promise<string> => {
-  const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.jpg`;
-
-  // Create directory if it doesn't exist
-  const imagesDir = new Directory(Paths.document, 'journal_images');
-  if (!imagesDir.exists) {
-    await imagesDir.create();
+    console.log('Entry updated successfully');
+  } catch (error) {
+    console.error('Error updating entry:', error);
+    throw error;
   }
-
-  // Create the destination file
-  const destFile = new File(imagesDir, fileName);
-  const sourceFile = new File(sourceUri);
-
-  // Copy the image
-  await sourceFile.copy(destFile);
-
-  return destFile.uri;
 };
 
-// Helper function to paginate content
+/**
+ * Delete a journal entry
+ */
+export const deleteEntry = async (id: string): Promise<void> => {
+  try {
+    const supabase = getSupabase();
+    const userId = await getUserId();
+
+    // Get entry to delete associated images
+    const entry = await getEntry(id);
+
+    // Delete images from storage
+    if (entry && entry.images.length > 0) {
+      const imagePaths = entry.images.map(url => {
+        // Extract path from public URL
+        const match = url.match(/journal-images\/(.+)$/);
+        return match ? match[1] : null;
+      }).filter(Boolean) as string[];
+
+      if (imagePaths.length > 0) {
+        await supabase.storage.from('journal-images').remove(imagePaths);
+      }
+    }
+
+    // Delete entry from database
+    const { error } = await supabase
+      .from('journal_entries')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', userId);
+
+    if (error) {
+      console.error('Delete entry error:', error);
+      throw new Error(`Failed to delete entry: ${error.message}`);
+    }
+
+    console.log('Entry deleted successfully');
+  } catch (error) {
+    console.error('Error deleting entry:', error);
+    throw error;
+  }
+};
+
+/**
+ * Helper function to paginate content
+ */
 export const paginateContent = (
   content: string,
   images: string[]
