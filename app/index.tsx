@@ -13,16 +13,27 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFonts } from '../hooks/useFonts';
 import { getAllEntries, JournalEntry } from '../lib/database';
 import { Colors, Fonts, Spacing } from '../constants/theme';
 
 const { width } = Dimensions.get('window');
+const CARD_SIZE = (width - 48) * 0.48; // 48px total horizontal padding, ~48% width for square cards
+
+interface GroupedEntries {
+  [year: number]: {
+    [month: string]: {
+      [day: number]: JournalEntry[];
+    };
+  };
+}
 
 export default function TimelineScreen() {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
   const fontsLoaded = useFonts();
   const router = useRouter();
 
@@ -62,61 +73,65 @@ export default function TimelineScreen() {
 
   const formatDate = (dateString: string) => {
     const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', {
-      month: 'long',
-      day: 'numeric',
-      year: 'numeric',
-    });
+    return {
+      month: date.toLocaleDateString('en-US', { month: 'long' }),
+      day: date.getDate(),
+      year: date.getFullYear(),
+    };
   };
 
   const getExcerpt = (content: string) => {
     const lines = content.split('\n').filter(line => line.trim());
     const firstTwoLines = lines.slice(0, 2).join(' ');
-    return firstTwoLines.length > 80
-      ? firstTwoLines.substring(0, 80) + '...'
+    return firstTwoLines.length > 60
+      ? firstTwoLines.substring(0, 60) + '...'
       : firstTwoLines;
   };
 
-  const getYear = (dateString: string) => {
-    return new Date(dateString).getFullYear();
-  };
+  // Group entries hierarchically: Year → Month → Day
+  const groupEntriesHierarchically = (): GroupedEntries => {
+    const groups: GroupedEntries = {};
 
-  const groupEntriesByYear = () => {
-    const groups: { [year: number]: JournalEntry[] } = {};
     entries.forEach(entry => {
-      const year = getYear(entry.created_at);
-      if (!groups[year]) {
-        groups[year] = [];
-      }
-      groups[year].push(entry);
+      const { year, month, day } = formatDate(entry.created_at);
+
+      if (!groups[year]) groups[year] = {};
+      if (!groups[year][month]) groups[year][month] = {};
+      if (!groups[year][month][day]) groups[year][month][day] = [];
+
+      groups[year][month][day].push(entry);
     });
+
     return groups;
   };
 
   if (!fontsLoaded || loading) {
     return (
-      <View style={styles.loadingContainer}>
+      <View style={[styles.loadingContainer, darkMode && styles.darkBackground]}>
         <ActivityIndicator size="large" color={Colors.brown} />
       </View>
     );
   }
 
-  const groupedEntries = groupEntriesByYear();
+  const groupedEntries = groupEntriesHierarchically();
   const years = Object.keys(groupedEntries).sort((a, b) => Number(b) - Number(a));
 
+  const bgColor = darkMode ? Colors.charcoal : Colors.cream;
+  const textColor = darkMode ? Colors.cream : Colors.charcoal;
+
   return (
-    <View style={styles.container}>
-      <StatusBar style="dark" />
+    <View style={[styles.container, { backgroundColor: bgColor }]}>
+      <StatusBar style={darkMode ? 'light' : 'dark'} />
 
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Journal</Text>
+        <Text style={[styles.headerTitle, { color: textColor }]}>Journal</Text>
         <View style={styles.headerButtons}>
           <TouchableOpacity style={styles.iconButton}>
-            <Ionicons name="search-outline" size={24} color={Colors.charcoal} />
+            <Ionicons name="search-outline" size={24} color={textColor} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.iconButton}>
-            <Ionicons name="moon-outline" size={24} color={Colors.charcoal} />
+          <TouchableOpacity style={styles.iconButton} onPress={() => setDarkMode(!darkMode)}>
+            <Ionicons name={darkMode ? 'sunny-outline' : 'moon-outline'} size={24} color={textColor} />
           </TouchableOpacity>
         </View>
       </View>
@@ -137,64 +152,113 @@ export default function TimelineScreen() {
       >
         {entries.length === 0 ? (
           <View style={styles.emptyState}>
-            <Text style={styles.emptyText}>No entries yet</Text>
+            <Text style={[styles.emptyText, { color: textColor }]}>No entries yet</Text>
             <Text style={styles.emptySubtext}>
               Tap the + button to create your first journal entry
             </Text>
           </View>
         ) : (
           <View style={styles.timeline}>
-            {/* Vertical axis line */}
-            <View style={styles.axisLine} />
+            {/* Vertical axis line - perfectly centered */}
+            <View style={[styles.axisLine, { left: width / 2 - 1 }]} />
 
-            {years.map(year => (
-              <View key={year}>
-                {/* Year marker */}
-                <View style={styles.yearContainer}>
-                  <View style={styles.yearNode} />
-                  <Text style={styles.yearText}>{year}</Text>
-                </View>
+            {years.map(year => {
+              const months = Object.keys(groupedEntries[Number(year)]);
 
-                {/* Entries for this year */}
-                {groupedEntries[Number(year)].map((entry, index) => {
-                  // Images are already an array in cloud implementation
-                  const images = Array.isArray(entry.images) ? entry.images : [];
-                  const isLeft = index % 2 === 0;
+              return (
+                <View key={year}>
+                  {/* Year marker - centered on axis */}
+                  <View style={styles.yearContainer}>
+                    <View style={styles.yearNode} />
+                    <Text style={styles.yearText}>{year}</Text>
+                  </View>
 
-                  return (
-                    <TouchableOpacity
-                      key={entry.id}
-                      style={[
-                        styles.entryCard,
-                        isLeft ? styles.entryLeft : styles.entryRight,
-                      ]}
-                      onPress={() => router.push(`/story/${entry.id}`)}
-                    >
-                      <View style={styles.entryContent}>
-                        {images.length > 0 && (
-                          <Image
-                            source={{ uri: images[0] }}
-                            style={styles.entryThumbnail}
-                            contentFit="cover"
-                          />
-                        )}
-                        <View style={styles.entryTextContainer}>
-                          <Text style={styles.entryTitle} numberOfLines={2}>
-                            {entry.title}
-                          </Text>
-                          <Text style={styles.entryExcerpt} numberOfLines={2}>
-                            {getExcerpt(entry.content)}
-                          </Text>
-                          <Text style={styles.entryDate}>
-                            {formatDate(entry.created_at)}
-                          </Text>
+                  {/* Months within year */}
+                  {months.map(month => {
+                    const days = Object.keys(groupedEntries[Number(year)][month]);
+
+                    return (
+                      <View key={`${year}-${month}`}>
+                        {/* Month label - italic serif, centered */}
+                        <View style={styles.monthContainer}>
+                          <Text style={styles.monthText}>{month}</Text>
                         </View>
+
+                        {/* Days within month */}
+                        {days.map(day => {
+                          const dayEntries = groupedEntries[Number(year)][month][Number(day)];
+
+                          return (
+                            <View key={`${year}-${month}-${day}`}>
+                              {/* Day node - numeric circle on axis */}
+                              <View style={styles.dayContainer}>
+                                <View style={styles.dayNode}>
+                                  <Text style={styles.dayNumber}>{day}</Text>
+                                </View>
+                              </View>
+
+                              {/* Entry cards for this day */}
+                              <View style={styles.cardsContainer}>
+                                {dayEntries.map((entry, index) => {
+                                  const images = Array.isArray(entry.images) ? entry.images : [];
+                                  const firstImage = images[0];
+
+                                  return (
+                                    <TouchableOpacity
+                                      key={entry.id}
+                                      style={styles.squareCard}
+                                      onPress={() => router.push(`/story/${entry.id}`)}
+                                      activeOpacity={0.9}
+                                    >
+                                      {firstImage ? (
+                                        <>
+                                          <Image
+                                            source={{ uri: firstImage }}
+                                            style={styles.cardImage}
+                                            contentFit="cover"
+                                          />
+                                          <LinearGradient
+                                            colors={['transparent', 'rgba(0,0,0,0.7)']}
+                                            style={styles.cardGradient}
+                                          />
+                                          <View style={styles.cardTextContainer}>
+                                            <Text style={styles.cardTitle} numberOfLines={2}>
+                                              {entry.title}
+                                            </Text>
+                                            <Text style={styles.cardExcerpt} numberOfLines={1}>
+                                              {getExcerpt(entry.content)}
+                                            </Text>
+                                          </View>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <LinearGradient
+                                            colors={[Colors.brown, Colors.charcoal]}
+                                            style={styles.cardImage}
+                                          />
+                                          <View style={styles.cardTextContainer}>
+                                            <Text style={styles.cardTitle} numberOfLines={2}>
+                                              {entry.title}
+                                            </Text>
+                                            <Text style={styles.cardExcerpt} numberOfLines={2}>
+                                              {getExcerpt(entry.content)}
+                                            </Text>
+                                          </View>
+                                        </>
+                                      )}
+                                    </TouchableOpacity>
+                                  );
+                                })}
+                              </View>
+                            </View>
+                          );
+                        })}
                       </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ))}
+                    );
+                  })}
+                </View>
+              );
+            })}
           </View>
         )}
       </ScrollView>
@@ -214,7 +278,9 @@ export default function TimelineScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.cream,
+  },
+  darkBackground: {
+    backgroundColor: Colors.charcoal,
   },
   loadingContainer: {
     flex: 1,
@@ -229,7 +295,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.margin,
     paddingTop: 60,
     paddingBottom: 20,
-    backgroundColor: Colors.cream,
   },
   headerTitle: {
     fontFamily: Fonts.serif,
@@ -274,12 +339,11 @@ const styles = StyleSheet.create({
   },
   timeline: {
     position: 'relative',
-    paddingHorizontal: Spacing.margin,
+    paddingHorizontal: 24,
     paddingTop: 40,
   },
   axisLine: {
     position: 'absolute',
-    left: '50%',
     top: 0,
     bottom: 0,
     width: 2,
@@ -292,66 +356,109 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   yearNode: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
     backgroundColor: Colors.brown,
-    marginBottom: 8,
+    marginBottom: 12,
   },
   yearText: {
-    fontFamily: Fonts.serif,
-    fontSize: 20,
+    fontFamily: Fonts.serifBold,
+    fontSize: 24,
+    color: Colors.brown,
+    letterSpacing: 2,
+    fontWeight: 'bold',
+  },
+  monthContainer: {
+    alignItems: 'center',
+    marginVertical: 24,
+    zIndex: 9,
+  },
+  monthText: {
+    fontFamily: Fonts.serifItalic,
+    fontSize: 18,
     color: Colors.brown,
     letterSpacing: 1,
+    fontStyle: 'italic',
   },
-  entryCard: {
+  dayContainer: {
+    alignItems: 'center',
+    marginVertical: 16,
+    zIndex: 8,
+  },
+  dayNode: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.cream,
+    borderWidth: 2,
+    borderColor: Colors.brown,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  dayNumber: {
+    fontFamily: Fonts.serif,
+    fontSize: 14,
+    color: Colors.brown,
+    fontWeight: '600',
+  },
+  cardsContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
     marginBottom: 24,
-    backgroundColor: Colors.white,
+    gap: 12,
+  },
+  squareCard: {
+    width: CARD_SIZE,
+    height: CARD_SIZE,
     borderRadius: 16,
     overflow: 'hidden',
-    elevation: 2,
+    backgroundColor: Colors.white,
+    elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOpacity: 0.15,
     shadowRadius: 8,
   },
-  entryLeft: {
-    marginRight: width * 0.25,
-  },
-  entryRight: {
-    marginLeft: width * 0.25,
-  },
-  entryContent: {
-    overflow: 'hidden',
-  },
-  entryThumbnail: {
+  cardImage: {
     width: '100%',
-    height: 120,
-    backgroundColor: Colors.lightGray,
+    height: '100%',
+    position: 'absolute',
   },
-  entryTextContainer: {
+  cardGradient: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: '50%',
+  },
+  cardTextContainer: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
     padding: 16,
   },
-  entryTitle: {
+  cardTitle: {
     fontFamily: Fonts.serif,
-    fontSize: 18,
-    color: Colors.charcoal,
-    marginBottom: 8,
-    lineHeight: 24,
+    fontSize: 16,
+    color: Colors.white,
+    marginBottom: 4,
+    lineHeight: 20,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
-  entryExcerpt: {
-    fontFamily: Fonts.sans,
-    fontSize: 13,
-    color: Colors.gray,
-    marginBottom: 8,
-    lineHeight: 18,
-  },
-  entryDate: {
+  cardExcerpt: {
     fontFamily: Fonts.sans,
     fontSize: 11,
-    color: Colors.brown,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    color: Colors.white,
+    opacity: 0.9,
+    lineHeight: 14,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   fab: {
     position: 'absolute',
@@ -363,7 +470,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.brown,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 4,
+    elevation: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,

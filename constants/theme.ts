@@ -5,6 +5,7 @@ export const Colors = {
   white: '#FFFFFF',
   lightGray: '#E8E8E8',
   gray: '#6B6B6B',
+  red: '#DC3545',
 };
 
 export const Fonts = {

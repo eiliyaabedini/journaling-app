@@ -5,13 +5,16 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
+  Alert,
+  Modal,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { Pager, PagerRef } from '../../components/Pager';
-import { getEntry, JournalEntry, paginateContent, JournalPage } from '../../lib/database';
+import { ImageLightbox } from '../../components/ImageLightbox';
+import { getEntry, JournalEntry, paginateContent, JournalPage, deleteEntry } from '../../lib/database';
 import { Colors, Fonts, Spacing } from '../../constants/theme';
 
 export default function StoryScreen() {
@@ -21,6 +24,9 @@ export default function StoryScreen() {
   const [pages, setPages] = useState<JournalPage[]>([]);
   const [currentPage, setCurrentPage] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [menuVisible, setMenuVisible] = useState(false);
+  const [lightboxVisible, setLightboxVisible] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState('');
   const pagerRef = useRef<PagerRef>(null);
 
   useEffect(() => {
@@ -51,6 +57,35 @@ export default function StoryScreen() {
       month: 'long',
       day: 'numeric',
     }).toUpperCase();
+  };
+
+  const handleImagePress = (imageUri: string) => {
+    setLightboxImage(imageUri);
+    setLightboxVisible(true);
+  };
+
+  const handleDelete = () => {
+    Alert.alert(
+      'Delete Story',
+      'Are you sure you want to delete this story? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setMenuVisible(false);
+              await deleteEntry(String(id));
+              router.replace('/');
+            } catch (error) {
+              console.error('Error deleting entry:', error);
+              Alert.alert('Error', 'Failed to delete the story');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const renderTextPage = (pageContent: string, isFirstPage: boolean) => {
@@ -95,11 +130,16 @@ export default function StoryScreen() {
                 </Text>
               </View>
             )}
-            <Image
-              source={{ uri: imageUris[0] }}
-              style={styles.fullImage}
-              contentFit="cover"
-            />
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => handleImagePress(imageUris[0])}
+            >
+              <Image
+                source={{ uri: imageUris[0] }}
+                style={styles.fullImage}
+                contentFit="cover"
+              />
+            </TouchableOpacity>
             {entry && (
               <>
                 <View style={styles.imageTitleOverlay}>
@@ -124,20 +164,28 @@ export default function StoryScreen() {
                 </Text>
               </View>
             )}
-            <View style={styles.gridRow}>
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => handleImagePress(imageUris[0])}
+              style={styles.gridRow}
+            >
               <Image
                 source={{ uri: imageUris[0] }}
                 style={styles.halfImage}
                 contentFit="cover"
               />
-            </View>
-            <View style={styles.gridRow}>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.9}
+              onPress={() => handleImagePress(imageUris[1])}
+              style={styles.gridRow}
+            >
               <Image
                 source={{ uri: imageUris[1] }}
                 style={styles.halfImage}
                 contentFit="cover"
               />
-            </View>
+            </TouchableOpacity>
           </View>
         </View>
       );
@@ -250,11 +298,53 @@ export default function StoryScreen() {
           <TouchableOpacity style={styles.headerButton}>
             <Ionicons name="bookmark-outline" size={24} color={Colors.charcoal} />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.headerButton}>
+          <TouchableOpacity style={styles.headerButton} onPress={() => setMenuVisible(true)}>
             <Ionicons name="ellipsis-horizontal" size={24} color={Colors.charcoal} />
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Three-dot menu */}
+      <Modal
+        visible={menuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.menuOverlay}
+          activeOpacity={1}
+          onPress={() => setMenuVisible(false)}
+        >
+          <View style={styles.menuContainer}>
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                // TODO: Navigate to edit screen when implemented
+                Alert.alert('Edit', 'Edit functionality coming soon');
+              }}
+            >
+              <Ionicons name="create-outline" size={24} color={Colors.charcoal} />
+              <Text style={styles.menuItemText}>Edit</Text>
+            </TouchableOpacity>
+
+            <View style={styles.menuDivider} />
+
+            <TouchableOpacity style={styles.menuItem} onPress={handleDelete}>
+              <Ionicons name="trash-outline" size={24} color={Colors.red} />
+              <Text style={[styles.menuItemText, { color: Colors.red }]}>Delete</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
+
+      {/* Image Lightbox */}
+      <ImageLightbox
+        visible={lightboxVisible}
+        imageUri={lightboxImage}
+        onClose={() => setLightboxVisible(false)}
+      />
 
       {/* Paginated Content */}
       <Pager
@@ -485,5 +575,41 @@ const styles = StyleSheet.create({
     fontFamily: Fonts.serifItalic,
     fontSize: 14,
     color: Colors.gray,
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'flex-start',
+    alignItems: 'flex-end',
+    paddingTop: 100,
+    paddingRight: 24,
+  },
+  menuContainer: {
+    backgroundColor: Colors.white,
+    borderRadius: 12,
+    paddingVertical: 8,
+    minWidth: 180,
+    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    gap: 16,
+  },
+  menuItemText: {
+    fontFamily: Fonts.sans,
+    fontSize: 16,
+    color: Colors.charcoal,
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: Colors.lightGray,
+    marginVertical: 4,
   },
 });
